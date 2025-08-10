@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Email Validator</title>
+  <style>
+    :root{--bg:#0b0c0f;--card:#111419;--muted:#8b95a7;--text:#e7ecf3;--accent:#2dd4bf;--ring:#334155}
+    *{box-sizing:border-box}
+    html,body{height:100%}
+    body{margin:0;font:16px/1.5 system-ui,-apple-system,Segoe UI,Roboto,"Helvetica Neue",Arial;color:var(--text);background:radial-gradient(80rem 80rem at 80% -10%,#0e1116 10%,var(--bg) 60%);display:grid;place-items:center;padding:24px}
+    .card{width:100%;max-width:640px;background:linear-gradient(180deg,rgba(255,255,255,.04),rgba(255,255,255,.02));border:1px solid #1f2937;border-radius:20px;box-shadow:0 10px 30px rgba(0,0,0,.35);padding:22px}
+    h1{font-size:18px;margin:0 0 6px}
+    .muted{color:var(--muted);font-size:13px;margin:0 0 14px}
+    .row{display:grid;grid-template-columns:1fr auto;gap:10px}
+    input,select{background:#0f1318;color:var(--text);border:1px solid #1f2937;border-radius:14px;padding:12px 12px;outline:none;transition:border-color .15s,box-shadow .15s}
+    input:focus,select:focus{border-color:var(--accent);box-shadow:0 0 0 4px rgba(45,212,191,.15)}
+    button{padding:12px 16px;border-radius:14px;border:1px solid #1f2937;background:#0f1318;color:var(--text);font-weight:600;cursor:pointer;transition:transform .06s,border-color .15s}
+    button:hover{border-color:var(--accent)}
+    button:active{transform:translateY(1px)}
+    .grid{display:grid;gap:12px}
+    .result{margin-top:12px;padding:14px;border:1px solid #1f2937;border-radius:14px;background:#0f1318;display:grid;gap:10px}
+    pre{margin:0;padding:10px;background:#0b0f14;border-radius:12px;overflow-x:auto;border:1px dashed #1f2937;font-size:13px}
+    .note{color:var(--muted);font-size:12px}
+    .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+  </style>
+</head>
+<body>
+  <main class="card" role="main" aria-labelledby="title">
+    <h1 id="title">Email Validator</h1>
+    <p class="muted">Minimal, host-anywhere checker. Uses a proxy when needed to bypass CORS.</p>
+
+    <form id="form" class="grid" novalidate>
+      <div class="row">
+        <label class="sr-only" for="email">Email</label>
+        <input id="email" name="email" type="email" placeholder="name@example.com" autocomplete="email" required inputmode="email" />
+        <button id="submit" type="submit">Validate</button>
+      </div>
+      <div class="row" style="grid-template-columns: 1fr 1fr 1fr;">
+        <select id="mode" title="Proxy mode">
+          <option value="auto" selected>Auto</option>
+          <option value="direct">Direct</option>
+          <option value="allorigins">AllOrigins</option>
+          <option value="corsanywhere">CORS Anywhere</option>
+        </select>
+        <input id="endpoint" type="url" placeholder="API base (optional)" aria-label="Custom API base" />
+        <input id="proxyBase" type="url" placeholder="Proxy base (optional)" aria-label="Custom proxy base" />
+      </div>
+      <p class="note">Tip: If using CORS Anywhere, visit <a href="https://cors-anywhere.herokuapp.com/corsdemo" target="_blank" rel="noopener">/corsdemo</a> once to enable temporary access. For production, consider your own tiny proxy (Cloudflare Worker, Vercel/Netlify function).</p>
+    </form>
+
+    <section id="output" class="result" hidden>
+      <pre id="json"></pre>
+    </section>
+  </main>
+
+  <script>
+    const els = {
+      form: document.getElementById('form'),
+      email: document.getElementById('email'),
+      mode: document.getElementById('mode'),
+      endpoint: document.getElementById('endpoint'),
+      proxyBase: document.getElementById('proxyBase'),
+      output: document.getElementById('output'),
+      json: document.getElementById('json'),
+      submit: document.getElementById('submit')
+    };
+
+    // Default target endpoint (you can swap this for your own)
+    const defaultAPI = (email) => `https://lensa.com/api/job-seeker-manager/v1/validate-email-address/${encodeURIComponent(email)}`;
+
+    const PROXIES = {
+      allorigins: (url, base) => `${base || 'https://api.allorigins.win/raw?url='}${encodeURIComponent(url)}`,
+      corsanywhere: (url, base) => `${(base || 'https://cors-anywhere.herokuapp.com/')}${url.replace(/^https?:\/\//,'')}`
+    };
+
+    async function fetchJSON(url){
+      const res = await fetch(url, { headers: { 'accept': 'application/json, */*;q=0.1' } });
+      const ct = res.headers.get('content-type') || '';
+      const text = await res.text();
+      if (!res.ok) throw new Error(`HTTP ${res.status}: ${text.slice(0,160)}`);
+      try { return /json/i.test(ct) ? JSON.parse(text) : JSON.parse(text); } catch {
+        throw new Error(`Non-JSON response: ${text.slice(0,160)}`);
+      }
+    }
+
+    async function call(email, mode){
+      const apiBase = els.endpoint.value.trim();
+      const proxyBase = els.proxyBase.value.trim();
+      const makeUrl = (e) => (apiBase ? apiBase.replace(/\/$/, '') + '/' : '') + e;
+      const target = makeUrl(defaultAPI(email));
+
+      if (mode === 'direct') return fetchJSON(target);
+      if (mode === 'allorigins') return fetchJSON(PROXIES.allorigins(target, proxyBase));
+      if (mode === 'corsanywhere') return fetchJSON(PROXIES.corsanywhere(target, proxyBase));
+
+      // Auto: direct ➜ AllOrigins ➜ CORS Anywhere
+      try { return await fetchJSON(target); } catch (e1) {
+        try { return await fetchJSON(PROXIES.allorigins(target, proxyBase)); } catch (e2) {
+          try { return await fetchJSON(PROXIES.corsanywhere(target, proxyBase)); } catch (e3) {
+            throw { email_address_valid:false, did_you_mean:null, error:'All attempts failed', attempts:{ direct:String(e1), allorigins:String(e2), cors_anywhere:String(e3) } };
+          }
+        }
+      }
+    }
+
+    function show(obj){
+      els.output.hidden = false;
+      els.json.textContent = JSON.stringify(obj, null, 2);
+    }
+
+    els.form.addEventListener('submit', async (e)=>{
+      e.preventDefault();
+      const email = els.email.value.trim();
+      if (!email){ els.email.focus(); return; }
+      els.submit.disabled = true;
+      show({ email_address_valid:false, did_you_mean:null, status:'Checking…' });
+      try {
+        const data = await call(email, els.mode.value);
+        show({ email_address_valid:Boolean(data?.email_address_valid), did_you_mean:data?.did_you_mean ?? null, _raw:data });
+      } catch (err){
+        show(typeof err === 'object' ? err : { email_address_valid:false, did_you_mean:null, error:String(err) });
+      } finally { els.submit.disabled = false; }
+    });
+  </script>
+</body>
+</html>
